@@ -1,9 +1,33 @@
-/* fast pools_pool_id: pool-scoped live stake; network denominator from epoch_stake (no full-ledger live-stake scan) */
+/* fast pools_pool_id on upstream 7.0.1 (incl. #366 retirement + #370 cert order fixes):
+ * pool-scoped live stake; live_size denominator from epoch_stake (no full-ledger live-stake scan). */
 WITH current_epoch AS (
   SELECT b.epoch_no AS "epoch_no"
   FROM block b
   ORDER BY b.id DESC
   LIMIT 1
+), retired_at AS (
+  -- the epoch at which this pool's last retirement took effect
+  SELECT MAX(pr.retiring_epoch) AS "epoch_no"
+  FROM pool_retire pr
+    JOIN pool_hash ph ON (ph.id = pr.hash_id)
+  WHERE ph.view = $1
+    AND pr.retiring_epoch <= (SELECT epoch_no FROM current_epoch)
+    AND NOT EXISTS (
+      SELECT 1
+      FROM (
+          SELECT pu.registered_tx_id AS "tx_id", pu.cert_index
+          FROM pool_update pu
+          WHERE pu.hash_id = pr.hash_id
+          UNION ALL
+          SELECT pr_next.announced_tx_id, pr_next.cert_index
+          FROM pool_retire pr_next
+          WHERE pr_next.hash_id = pr.hash_id
+        ) cert
+        JOIN tx ON (tx.id = cert.tx_id)
+        JOIN block b ON (b.id = tx.block_id)
+      WHERE ROW(cert.tx_id, cert.cert_index) > ROW(pr.announced_tx_id, pr.cert_index)
+        AND b.epoch_no < pr.retiring_epoch
+    )
 ), queried_pool AS (
   SELECT MAX(pu.id) AS "update_id", ph.id AS "pool_id"
   FROM pool_update pu
@@ -31,31 +55,35 @@ WITH current_epoch AS (
         JOIN stake_address sa ON (sa.id = po.addr_id)
         JOIN delegation d ON (d.addr_id = sa.id)
       WHERE ph.view = $1
-        AND po.pool_update_id = (
-          SELECT MAX(id) FROM pool_update WHERE hash_id = pu.hash_id
-        )
+        AND po.pool_update_id = (SELECT MAX(id) FROM pool_update WHERE hash_id = pu.hash_id)
         AND d.pool_hash_id = ph.id
-        AND d.tx_id = (
-          SELECT MAX(tx_id) FROM delegation WHERE addr_id = sa.id
+        AND d.tx_id = (SELECT MAX(tx_id) FROM delegation WHERE addr_id = sa.id)
+        AND NOT EXISTS (
+          SELECT 1
+          FROM stake_deregistration sd
+          WHERE sd.addr_id = d.addr_id
+            AND ROW(sd.tx_id, sd.cert_index) > ROW(d.tx_id, d.cert_index)
+        )
+        AND (
+          (SELECT epoch_no FROM retired_at) IS NULL
+          OR d.active_epoch_no >= (SELECT epoch_no FROM retired_at) + 2
         )
     ) AS addresses
 ), pool_accounts AS (
   SELECT d.addr_id AS "stake_address_id"
   FROM delegation d
     JOIN pool_hash ph ON (ph.id = d.pool_hash_id)
-    JOIN stake_registration sr ON (sr.addr_id = d.addr_id)
-    LEFT JOIN (
-      SELECT addr_id, MAX(tx_id) AS tempmax
-      FROM stake_deregistration
-      GROUP BY addr_id
-    ) deregmax ON (deregmax.addr_id = d.addr_id)
   WHERE ph.view = $1
     AND d.id = (SELECT MAX(id) FROM delegation WHERE addr_id = d.addr_id)
-    AND sr.tx_id = (SELECT MAX(tx_id) FROM stake_registration WHERE addr_id = d.addr_id)
+    AND NOT EXISTS (
+      SELECT 1
+      FROM stake_deregistration sd
+      WHERE sd.addr_id = d.addr_id
+        AND ROW(sd.tx_id, sd.cert_index) > ROW(d.tx_id, d.cert_index)
+    )
     AND (
-      (deregmax.tempmax IS NOT NULL AND sr.tx_id > (
-        SELECT MAX(tx_id) FROM stake_deregistration WHERE addr_id = d.addr_id
-      )) OR (deregmax.tempmax IS NULL)
+      (SELECT epoch_no FROM retired_at) IS NULL
+      OR d.active_epoch_no >= (SELECT epoch_no FROM retired_at) + 2
     )
 ), pool_amounts AS (
   SELECT COALESCE(SUM(txo.value), 0) AS "amounts"
@@ -103,8 +131,8 @@ WITH current_epoch AS (
         safe_verify_cip88_pool_key_registration(tm.bytes) AS is_valid,
         EXTRACT(EPOCH FROM b.time)::integer AS block_time
       FROM tx_metadata tm
-        JOIN tx ON tm.tx_id = tx.id
-        JOIN block b ON tx.block_id = b.id
+        JOIN tx ON (tm.tx_id = tx.id)
+        JOIN block b ON (tx.block_id = b.id)
       WHERE key = 867
         AND (tm.json->>'0') IN ('2','3')
         AND (tm.json->'1'->'1'->>0) = '1'

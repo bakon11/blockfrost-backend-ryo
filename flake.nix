@@ -12,10 +12,7 @@
       ];
       forAllSystems = f: lib.genAttrs supportedSystems (system: f system);
       legacyPkgs = nixpkgs.legacyPackages;
-      default = lib.genAttrs supportedSystems (system: import ./default.nix {
-        inherit system;
-        pkgs = legacyPkgs.${system};
-      });
+      default = lib.genAttrs supportedSystems (system: legacyPkgs.${system}.callPackage ./default.nix {});
       shell = lib.genAttrs supportedSystems (system: import ./shell.nix {
         inherit system;
         pkgs = legacyPkgs.${system};
@@ -23,7 +20,7 @@
     in
     {
       packages = forAllSystems (system: {
-        inherit (default.${system}) blockfrost-backend-ryo blockfrost-backend-ryo-wrapper;
+        inherit (default.${system}) blockfrost-backend-ryo blockfrost-backend-ryo-wrapper blockfrost-backend-ryo-test-mainnet blockfrost-backend-ryo-test-preview blockfrost-backend-ryo-test-preprod;
         dockerImage =
           let
             configs = legacyPkgs.${system}.runCommand "app-configs" { }

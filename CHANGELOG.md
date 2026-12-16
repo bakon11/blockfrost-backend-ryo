@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.0.1] - 2026-11-16
+
+### Fixed
+
+- Handle stake deregistration and re-registration in one transaction when listing pool delegators and calculating live stake and live pledge (#367).
+- Exclude delegations cleared by pool retirement from pool delegators, live stake, live pledge and account pool associations (#366).
+
+### Changed
+
+- `/pools/{pool_id}` sums the live stake of all pools from unspent outputs and one reward index lookup per account (#366).
+
+## [7.0.0] - 2026-11-09
+
+### Changed
+
+- Node.js 24 or newer is required.
+- Bump dependencies, including Sentry 11, fastify-metrics 14 (`@prometheus-io/client`), config 5 and TypeScript 6.
+- Nix: bump nixpkgs, which now ships Node.js 24.22.1 and brotli 1.2.1, and drop the overlay that built them from source
+
+## [6.8.3] - 2026-10-25
+
+### Changed
+
+- Nix: properly updates Node.js to 24.22.1
+
+## [6.8.2] - 2026-10-23
+
+### Changed
+
+- Nix: build and run with Node.js 24.22.1 instead of the nixpkgs default, and update the pinned nixpkgs to 26.05.
+
+## [6.8.1] - 2026-10-16
+
+### Changed
+
+- Prometheus latency summaries are disabled by default; enable with `server.prometheusMetricsSummaries` or `BLOCKFROST_CONFIG_SERVER_PROMETHEUS_METRICS_SUMMARIES=true`.
+
+### Fixed
+
+- Clear slow-request timers on client disconnect to release request state promptly.
+- Bound PM2 metrics collection and IPC sends, and remove metrics listeners when the server closes.
+- Release shutdown listeners on server close and avoid creating an unused app on import.
+
 ## [6.8.0] - 2026-09-02
 
 ### Added
